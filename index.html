@@ -135,6 +135,7 @@ h2{margin:0 0 4px;font-size:17px}
 <div id="qrBoxSTART" class="vid hidden" style="margin-top:8px"><div id="qrReaderSTART"></div><button class="btn sec" style="border-radius:0" onclick="stopScan('START')">ปิดกล้อง</button></div>
 <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
 <button class="btn pri" onclick="startScan('START')">📷 สแกน QR เพื่อเริ่มเดินทาง</button>
+<button class="btn sec" onclick="scanImage('START')">🖼️ เลือกรูป QR จากคลังภาพ</button>
 <button class="btn sec" onclick="manualCode('START')">⌨️ กรอกรหัสใต้ QR เอง (ถ้าสแกนไม่ได้)</button>
 </div></div>
 
@@ -150,6 +151,7 @@ h2{margin:0 0 4px;font-size:17px}
 <div id="qrBoxSTOP" class="vid hidden"><div id="qrReaderSTOP"></div><button class="btn sec" style="border-radius:0" onclick="stopScan('STOP')">ปิดกล้อง</button></div>
 <div style="display:flex;flex-direction:column;gap:8px">
 <button class="btn no" onclick="startScan('STOP')">🛑 สแกน QR เพื่อหยุดเดินทาง</button>
+<button class="btn sec" style="margin-top:8px" onclick="scanImage('STOP')">🖼️ เลือกรูป QR จากคลังภาพ เพื่อหยุดเดินทาง</button>
 <button class="btn sec" onclick="manualCode('STOP')">⌨️ กรอกรหัสใต้ QR เอง</button>
 </div></div>
 
@@ -533,7 +535,37 @@ function startScan(m){
   if(typeof Html5Qrcode==='undefined'){alert('ไม่พบตัวสแกนกล้อง ใช้ปุ่มกรอกรหัสรถแทน');return}
   show('qrBox'+m,true);const s=new Html5Qrcode('qrReader'+m);sc[m]=s;
   s.start({facingMode:'environment'},{fps:10,qrbox:{width:220,height:220}},t=>{stopScan(m);onCode(m,t)},()=>{})
-   .catch(()=>{alert('เปิดกล้องไม่ได้ ต้องเปิดผ่าน HTTPS และอนุญาตกล้อง');show('qrBox'+m,false)});
+   .catch(()=>{alert('เปิดกล้องไม่ได้ ต้องอนุญาตกล้อง (ตั้งค่าเบราว์เซอร์/มือถือ) หรือกดปุ่ม 🖼️ เลือกรูป QR จากคลังภาพ แทน');show('qrBox'+m,false)});
+}
+let QRMODE='START';
+function scanImage(m){
+  if(typeof Html5Qrcode==='undefined'){alert('ไม่พบตัวสแกน QR ใช้ปุ่มกรอกรหัสแทน');return}
+  QRMODE=m;const i=$('qrFile');i.value='';i.click();
+}
+// ย่อรูปให้ไม่ใหญ่เกินไป (รูปจากกล้องมือถือ 12 ล้านพิกเซลสแกนช้า/กินแรม) แล้วค่อยอ่าน QR
+function shrinkImage(file,max){return new Promise((ok,bad)=>{
+  const u=URL.createObjectURL(file),im=new Image();
+  im.onload=()=>{
+    const big=Math.max(im.width,im.height),k=big>max?max/big:(big<700?800/big:1);   // ใหญ่เกินให้ย่อ เล็กเกินให้ขยาย (ไม่เกลี่ยขอบ เพื่อให้ QR คมชัด)
+    const w=Math.round(im.width*k),h=Math.round(im.height*k),pad=Math.round(Math.max(w,h)*0.08),c=document.createElement('canvas');
+    c.width=w+pad*2;c.height=h+pad*2;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);   // เติมขอบขาวรอบรูป (quiet zone) ช่วยให้อ่านรูปที่ครอปชิด QR ได้
+    g.imageSmoothingEnabled=k<1;g.drawImage(im,pad,pad,w,h);URL.revokeObjectURL(u);
+    c.toBlob(bl=>bl?ok(new File([bl],'qr.png',{type:'image/png'})):bad(new Error('ย่อรูปไม่สำเร็จ')),'image/png')};
+  im.onerror=()=>{URL.revokeObjectURL(u);bad(new Error('เปิดรูปนี้ไม่ได้'))};im.src=u})}
+async function qrFilePicked(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;const m=QRMODE;
+  toast('กำลังอ่าน QR จากรูป...');
+  try{
+    let txt=null;const q=new Html5Qrcode('qrFileHost');
+    for(const mx of [1600,900]){   // ลองรูปขนาดกลางก่อน ถ้าไม่เจอลองย่อเล็กลง
+      try{txt=await q.scanFile(await shrinkImage(f,mx),false);if(txt)break}catch(e){}
+    }
+    try{q.clear()}catch(e){}
+    toast('');
+    if(!txt){alert('ไม่พบ QR ในรูปนี้ ลองเลือกรูปที่เห็น QR ชัดเจนและไม่เบลอ หรือกรอกรหัสใต้ QR เอง');return}
+    onCode(m,txt);
+  }catch(e){toast('');alert('อ่านรูปไม่สำเร็จ: '+(e&&e.message||e))}
+  finally{inp.value=''}
 }
 function stopScan(m){show('qrBox'+m,false);if(sc[m])sc[m].stop().catch(()=>{})}
 function manualCode(m){const c=(prompt('กรอกรหัสที่พิมพ์ใต้ QR (FLEETTRACK-TRIP)')||'').trim();if(c)onCode(m,c)}
@@ -746,7 +778,7 @@ async function showInstall(){
   const ua=navigator.userAgent,ios=/iPad|iPhone|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),saf=/Safari/.test(ua)&&!/CriOS|FxiOS|EdgiOS|OPiOS|Line\//.test(ua);
   const steps=a=>`<ol class="sm" style="text-align:left;margin:0;padding-left:20px;line-height:1.9">${a.map(x=>`<li>${x}</li>`).join('')}</ol>`;
   let h;
-  if(ios)h=saf?steps(['แตะปุ่ม <b>แชร์</b> (สี่เหลี่ยมมีลูกศรชี้ขึ้น) ที่แถบด้านล่างของ Safari','เลื่อนลงแล้วเลือก <b>เพิ่มไปยังหน้าจอโฮม</b>','แตะ <b>เพิ่ม</b> ที่มุมขวาบน จะได้ไอคอน FleetTrack บนหน้าจอ']):'<div class="sm" style="text-align:left;line-height:1.8">บน iPhone ต้องเปิดหน้านี้ด้วย <b>Safari</b> เท่านั้นจึงจะเพิ่มไอคอนได้<br>คัดลอกลิงก์เว็บแล้วเปิดใน Safari จากนั้นทำตามขั้นตอน แชร์ &gt; เพิ่มไปยังหน้าจอโฮม</div>';
+  if(ios)h=steps(saf?['แตะปุ่ม <b>แชร์</b> (สี่เหลี่ยมมีลูกศรชี้ขึ้น) ที่แถบด้านล่างของ Safari','เลื่อนลงแล้วเลือก <b>เพิ่มไปยังหน้าจอโฮม</b>','แตะ <b>เพิ่ม</b> ที่มุมขวาบน จะได้ไอคอน FleetTrack บนหน้าจอ']:['แตะปุ่ม <b>แชร์</b> (สี่เหลี่ยมมีลูกศรชี้ขึ้น) ในช่องที่อยู่เว็บด้านบน (Chrome) หรือในเมนูของเบราว์เซอร์','เลื่อนลงแล้วเลือก <b>เพิ่มไปยังหน้าจอโฮม</b> (Add to Home Screen)','แตะ <b>เพิ่ม</b> ที่มุมขวาบน จะได้ไอคอน FleetTrack บนหน้าจอ'])+'<div class="sm mut" style="margin-top:10px">ต้องใช้ iOS 16.4 ขึ้นไป ถ้าไม่เห็นเมนูนี้ในเบราว์เซอร์ที่ใช้อยู่ ให้เปิดลิงก์เดียวกันด้วย Safari แล้วทำตามขั้นตอนเดิม</div>';
   else h=steps(['แตะเมนู <b>⋮</b> (สามจุด) ที่มุมขวาบนของ Chrome','เลือก <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b>','ยืนยัน จะได้ไอคอน FleetTrack บนหน้าจอ']);
   openModal('📲 เพิ่มไอคอนบนหน้าจอ',h+'<div class="sm mut" style="margin-top:10px">เปิดจากไอคอนแล้วจะเต็มจอเหมือนแอป ต้องล็อกอินครั้งเดียว ระบบจำการเข้าสู่ระบบไว้</div>');
 }
@@ -773,7 +805,7 @@ function showHelp(){
     can('users')?'พนักงานลาออก: กด <b>⛔ ปิดการใช้งาน</b> (เก็บประวัติเบิกไว้ เปิดกลับได้) ส่วน <b>🗑 ลบบัญชี</b> ใช้ได้เฉพาะบัญชีที่ยังไม่เคยเบิก':'',
     can('settings')?'<b>ตั้งค่าการเบิก</b>: ปรับเรทบาท/กม. และเลือกว่าจะนับค่าน้ำมันหรือไม่ พิมพ์ <b>QR เริ่ม/จบทริป</b> (ใบเดียวใช้ได้ทุกคน) ไปติดไว้ในรถ':'',
     'สิทธิ์ <b>อนุมัติ</b> ให้ได้เฉพาะบัญชีฝ่ายบัญชี (ผู้ดูแลระบบอนุมัติไม่ได้) ควรมีผู้อนุมัติอย่างน้อย 2 คน'].filter(Boolean)));
-  h.push(tip('🆘 <b>มีปัญหา?</b><br>• ล็อกอินไม่ได้ / ลืมรหัสผ่าน: ติดต่อผู้ดูแลระบบให้ตั้งรหัสใหม่<br>• สแกนไม่ติด: อนุญาตกล้องให้เบราว์เซอร์ หรือกรอกรหัสใต้ QR เอง<br>• GPS ไม่ขึ้น: เปิดตำแหน่งในมือถือ ออกมาที่โล่งแจ้งแล้วลองใหม่<br>• ถ้าใช้บน iPhone ให้เปิดด้วย Safari'));
+  h.push(tip('🆘 <b>มีปัญหา?</b><br>• ล็อกอินไม่ได้ / ลืมรหัสผ่าน: ติดต่อผู้ดูแลระบบให้ตั้งรหัสใหม่<br>• สแกนไม่ติด: อนุญาตกล้องให้เบราว์เซอร์ หรือกรอกรหัสใต้ QR เอง<br>• GPS ไม่ขึ้น: เปิดตำแหน่งในมือถือ ออกมาที่โล่งแจ้งแล้วลองใหม่<br>• iPhone ใช้ได้ทั้ง Safari และ Chrome ถ้าสแกนด้วยกล้องไม่ได้ กดปุ่ม 🖼️ เลือกรูป QR จากคลังภาพ ได้'));
   openModal('📖 คู่มือการใช้งาน','<button class="btn pri" style="margin-bottom:14px" onclick="showInstall()">📲 เพิ่มไอคอนบนหน้าจอมือถือ</button>'+h.join(''));
 }
 function openModal(title,html){$('mT').textContent=title;$('mB').innerHTML=html;show('modal',true)}
@@ -805,5 +837,7 @@ async function exportPdf(){
 }
 window.addEventListener('DOMContentLoaded',()=>{const a=document.getElementById('hdrLogo');if(a)a.src=LOGO;document.querySelectorAll('.bigLogo').forEach(i=>i.src=LOGO);boot()});
 </script>
+<input id="qrFile" type="file" accept="image/*" style="display:none" onchange="qrFilePicked(this)">
+<div id="qrFileHost" style="display:none"></div>
 </body>
 </html>
