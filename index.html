@@ -51,6 +51,7 @@ h2{margin:0 0 4px;font-size:17px}
 </style>
 </head>
 <body>
+<div id="updBar" class="hidden no-print" style="background:#1d4ed8;color:#fff;padding:10px 14px;font-size:13px;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap"><span>🔔 มีเวอร์ชันใหม่ของระบบ</span><button onclick="applyUpdate()" style="background:#fff;color:#1d4ed8;border:0;border-radius:8px;padding:6px 12px;font-weight:700;font-family:inherit;cursor:pointer">อัปเดตเดี๋ยวนี้</button></div>
 <header class="no-print"><div class="wrap row">
 <div style="min-width:0;display:flex;align-items:center;gap:10px"><span style="background:#fff;border-radius:10px;padding:3px 6px;display:flex;flex:none"><img id="hdrLogo" alt="Econova Engineering" style="height:30px;width:auto"></span><div style="min-width:0"><div style="font-size:16px;font-weight:700">FleetTrack TH</div><div id="who" style="font-size:11px;color:#94a3b8">ระบบเบิกค่าเดินทาง</div></div></div>
 <div style="display:flex;gap:6px;align-items:center">
@@ -230,6 +231,9 @@ const LOGO="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAANwAAADHCAYAAABySz3ZAA
 const SUPABASE_URL='https://qpbagdjxcerrgbgcdovd.supabase.co';          // เช่น https://abcdxyz.supabase.co
 const SUPABASE_ANON_KEY='sb_publishable_vlPefCe_DP4Xo8UEbniq-w_pXa33aIP';     // ใช้ anon / publishable key เท่านั้น ห้ามใส่ service_role key
 // =========================================================================
+// ===== เวอร์ชันของหน้าเว็บ: เมื่อแก้ไฟล์แล้วอัปโหลดใหม่ ให้เปลี่ยนเลขเวอร์ชัน + เพิ่มรายการใน APP_NEWS ผู้ใช้จะเห็นแถบแจ้งเตือนให้อัปเดต และเห็นรายการ "มีอะไรใหม่" หลังอัปเดต =====
+const APP_VERSION='2026-12-21.3';
+const APP_NEWS=['ล็อกอินด้วยชื่อผู้ใช้และรหัสผ่าน (ไม่ต้องใช้อีเมล)','เพิ่มช่อง "รายละเอียดการเบิก" (จำเป็นต้องกรอก) ตอนส่งเบิกและแก้ไข','ปรับการอ่านตำแหน่ง GPS ให้อ่านได้ง่ายขึ้นเมื่ออยู่ในอาคาร','แก้การดึงรายงาน PDF เมื่อมีรายการจำนวนมาก (ดึงตามตัวกรองที่เลือก)'];
 const BUCKET='trip-files';
 const OSRM='https://router.project-osrm.org';   // เซิร์ฟเวอร์สาธารณะ เหมาะกับใช้เบาๆ (ถ้าใช้จริงจังให้ตั้งของตัวเอง)
 const TRIP_QR='FLEETTRACK-TRIP';             // QR เริ่ม/จบทริป (ใช้ทุกคน ทุกคัน) รถและคนผูกกับบัญชีผู้ใช้อยู่แล้ว
@@ -308,7 +312,7 @@ async function enter(user){
   S.active=S.draft=null;
   try{const s=JSON.parse(localStorage.getItem(skey())||'null');if(s){S.active=s.active;S.draft=s.draft}}catch(e){}
   if(can('view_all'))goAcc();else if(can('drive'))goDriver(true);else view('noAccView');
-  await loadTrips();
+  await loadTrips();showWhatsNew();
 }
 function goDriver(first){
   if(!can('drive'))return;
@@ -791,8 +795,9 @@ async function saveTrip(){
   closeModal();await loadTrips();toast('บันทึกแล้ว กลับเป็นรออนุมัติ');setTimeout(()=>toast(''),1800);
 }
 function renderHis(){const el=$('hisL'),mine=S.trips.filter(t=>t.userId===ME.id);el.innerHTML=mine.length?mine.map(t=>card(t,false)).join(''):'<div class="card sm mut" style="text-align:center">ยังไม่มีประวัติ</div>';hydrate(el)}
+const accList=()=>{const a=$('fS').value,p=$('fP').value;return S.trips.filter(t=>(a==='ALL'||t.status===a)&&(p==='ALL'||t.purpose===p))};
 function renderAcc(){
-  const a=$('fS').value,p=$('fP').value,l=S.trips.filter(t=>(a==='ALL'||t.status===a)&&(p==='ALL'||t.purpose===p)),el=$('accL');
+  const l=accList(),el=$('accL');
   el.innerHTML=l.length?l.map(t=>card(t,true)).join(''):'<div class="card sm mut" style="text-align:center">ไม่พบรายการ</div>';hydrate(el);
 }
 async function setSt(id,s){
@@ -854,23 +859,68 @@ async function openRc(id,i){
 // ----- รายงาน -----
 function exportXlsx(){
   if(typeof XLSX==='undefined')return alert('ไม่พบไลบรารี Excel');
-  const rows=S.trips.map((t,i)=>({'ลำดับ':i+1,'วันที่':t.date,'พนักงาน':t.driverName,'รถ':t.qrCode,'วัตถุประสงค์':t.purpose,'รายละเอียด':t.note,'ระยะทาง (กม.)':t.distanceKm,[`ค่าเดินทาง (${RATE}บ./กม.)`]:t.mileagePay,'ค่าใช้จ่ายเพิ่ม':t.extraAmount,'ยอดรวม (บาท)':t.totalAmount,'ป้ายเตือน':(t.flags||[]).map(f=>FLAGS[f]||f).join(', '),'สถานะ':statusLabel(t.status)}));
+  const L=accList();if(!L.length)return alert('ไม่มีรายการให้ส่งออก (ตรวจตัวกรองสถานะ/ภารกิจ)');
+  const rows=L.map((t,i)=>({'ลำดับ':i+1,'วันที่':t.date,'พนักงาน':t.driverName,'รถ':t.qrCode,'วัตถุประสงค์':t.purpose,'รายละเอียด':t.note,'ระยะทาง (กม.)':t.distanceKm,[`ค่าเดินทาง (${RATE}บ./กม.)`]:t.mileagePay,'ค่าใช้จ่ายเพิ่ม':t.extraAmount,'ยอดรวม (บาท)':t.totalAmount,'ป้ายเตือน':(t.flags||[]).map(f=>FLAGS[f]||f).join(', '),'สถานะ':statusLabel(t.status)}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'รายงาน');XLSX.writeFile(wb,`FleetTrack_${new Date().toISOString().slice(0,10)}.xlsx`);
 }
+let pdfBusy=false;
 async function exportPdf(){
-  if(typeof html2pdf==='undefined')return window.print();
-  toast('กำลังเตรียมรายงาน...');
-  const urls=await signed(S.trips.map(t=>t.routeImage));
-  const imgs=await Promise.all(urls.map(async u=>{if(!u)return '';try{const b=await (await fetch(u)).blob();return await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)})}catch(e){return ''}}));
-  toast('');
-  const d=document.createElement('div'),sum=S.trips.reduce((a,t)=>a+t.totalAmount,0),td='style="border:1px solid #cbd5e1;padding:6px"';
-  d.style.cssText='padding:16px;font-family:Sarabun,sans-serif;background:#fff';
-  d.innerHTML=`<img src="${LOGO}" style="height:44px;float:right"><div style="font-size:12px;color:#334155;line-height:1.5;margin-bottom:6px"><b>${COMPANY.name}</b><br>${COMPANY.addr}<br>เลขประจำตัวผู้เสียภาษี ${COMPANY.tax}</div><h2 style="margin:0 0 4px">รายงานการเดินทางและเบิกค่าใช้จ่าย (FleetTrack TH)</h2><p style="font-size:12px;color:#475569">อัตรา ${RATE} บาท/กม. | ยอดรวม ${money(sum)} บาท | แผนที่: © OpenStreetMap contributors</p>
-  <table style="width:100%;border-collapse:collapse;font-size:11px"><tr style="background:#0f172a;color:#fff"><th ${td}>วันที่</th><th ${td}>พนักงาน / ภารกิจ</th><th ${td}>เส้นทาง</th><th ${td}>ระยะทาง</th><th ${td}>เพิ่มเติม</th><th ${td}>รวม</th><th ${td}>สถานะ</th></tr>
-  ${S.trips.map((t,i)=>`<tr><td ${td}>${esc(t.date)}</td><td ${td}><b>${esc(t.driverName)}</b><br>[${esc(t.purpose)}]${t.note?'<br>'+esc(t.note):''}${(t.flags||[]).length?'<br>⚠ '+t.flags.map(f=>esc(FLAGS[f]||f)).join(', '):''}</td><td ${td}>${imgs[i]?`<img src="${imgs[i]}" style="width:130px;height:65px;object-fit:cover">`:''}</td><td ${td} align="right">${t.distanceKm} กม. (${money(t.mileagePay)})</td><td ${td} align="right">${esc(t.extraType)} ${money(t.extraAmount)}</td><td ${td} align="right"><b>${money(t.totalAmount)}</b></td><td ${td}>${statusLabel(t.status)}</td></tr>`).join('')}</table>`;
-  html2pdf().set({margin:8,filename:`FleetTrack_${new Date().toISOString().slice(0,10)}.pdf`,image:{type:'jpeg',quality:.95},html2canvas:{scale:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'landscape'}}).from(d).save();
+  if(pdfBusy)return;
+  const L=accList();if(!L.length)return alert('ไม่มีรายการให้ส่งออก (ตรวจตัวกรองสถานะ/ภารกิจ)');
+  if(typeof html2pdf==='undefined')return alert('โหลดตัวสร้าง PDF ไม่สำเร็จ (อินเทอร์เน็ตอาจหลุด) กรุณารีเฟรชหน้าแล้วลองใหม่ หรือใช้ปุ่ม 📊 Excel แทน');
+  if(L.length>150&&!confirm(`มี ${L.length} รายการ การสร้าง PDF อาจใช้เวลาหลายนาทีบนมือถือ แนะนำให้กรองสถานะ/ภารกิจให้เหลือน้อยลงก่อน หรือใช้ 📊 Excel\n\nสร้าง PDF ต่อหรือไม่?`))return;
+  pdfBusy=true;const stamp=new Date().toISOString().slice(0,10);
+  try{
+    toast('กำลังโหลดรูปแผนที่...');
+    const urls=await signed(L.map(t=>t.routeImage)),imgs=[];
+    for(let i=0;i<urls.length;i+=8){   // โหลดทีละ 8 รูป ไม่ยิงพร้อมกันหลายร้อยรูป
+      imgs.push(...await Promise.all(urls.slice(i,i+8).map(async u=>{if(!u)return '';try{const b=await (await fetch(u)).blob();return await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)})}catch(e){return ''}})));
+    }
+    const sum=L.reduce((a,t)=>a+t.totalAmount,0),td='style="border:1px solid #cbd5e1;padding:6px"';
+    const head=`<tr style="background:#0f172a;color:#fff"><th ${td}>วันที่</th><th ${td}>พนักงาน / ภารกิจ</th><th ${td}>เส้นทาง</th><th ${td}>ระยะทาง</th><th ${td}>เพิ่มเติม</th><th ${td}>รวม</th><th ${td}>สถานะ</th></tr>`;
+    const row=(t,i)=>`<tr><td ${td}>${esc(t.date)}</td><td ${td}><b>${esc(t.driverName)}</b><br>[${esc(t.purpose)}]${t.note?'<br>'+esc(t.note):''}${(t.flags||[]).length?'<br>⚠ '+t.flags.map(f=>esc(FLAGS[f]||f)).join(', '):''}</td><td ${td}>${imgs[i]?`<img src="${imgs[i]}" style="width:130px;height:65px;object-fit:cover">`:''}</td><td ${td} align="right">${t.distanceKm} กม. (${money(t.mileagePay)})</td><td ${td} align="right">${esc(t.extraType)} ${money(t.extraAmount)}</td><td ${td} align="right"><b>${money(t.totalAmount)}</b></td><td ${td}>${statusLabel(t.status)}</td></tr>`;
+    const top=`<img src="${LOGO}" style="height:44px;float:right"><div style="font-size:12px;color:#334155;line-height:1.5;margin-bottom:6px"><b>${COMPANY.name}</b><br>${COMPANY.addr}<br>เลขประจำตัวผู้เสียภาษี ${COMPANY.tax}</div><h2 style="margin:0 0 4px">รายงานการเดินทางและเบิกค่าใช้จ่าย (FleetTrack TH)</h2><p style="font-size:12px;color:#475569">อัตรา ${RATE} บาท/กม. | ${L.length} รายการ | ยอดรวม ${money(sum)} บาท | แผนที่: © OpenStreetMap contributors</p>`;
+    // แบ่งเป็นหน้าละไม่กี่รายการ แล้วเรนเดอร์ทีละหน้า (ถ้าทำทั้งตารางเป็นรูปเดียว รายการเยอะจะเกินขีดจำกัดของเบราว์เซอร์ ได้ PDF ว่างหรือไม่มีอะไรเกิดขึ้น)
+    const PER=7,chunks=[];
+    for(let i=0;i<L.length;i+=PER){
+      const d=document.createElement('div');d.style.cssText='padding:16px;font-family:Sarabun,sans-serif;background:#fff;width:1040px';
+      d.innerHTML=(i===0?top:'')+`<table style="width:100%;border-collapse:collapse;font-size:11px">${head}${L.slice(i,i+PER).map((t,k)=>row(t,i+k)).join('')}</table>`;chunks.push(d);
+    }
+    const opt={margin:8,filename:`FleetTrack_${stamp}.pdf`,image:{type:'jpeg',quality:.92},html2canvas:{scale:window.innerWidth<700?1.5:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'landscape'}};
+    let w=html2pdf().set(opt);
+    for(let i=0;i<chunks.length;i++){
+      toast(`กำลังสร้าง PDF หน้า ${i+1}/${chunks.length} ...`);
+      const c=chunks[i];
+      w=(i===0?w.from(c).toPdf():w.get('pdf').then(p=>{p.addPage()}).from(c).toContainer().toCanvas().toPdf());
+      await w;   // รอทีละหน้า
+    }
+    toast('กำลังบันทึกไฟล์...');
+    await w.save();
+    toast('สร้าง PDF เรียบร้อย');setTimeout(()=>toast(''),2000);
+  }catch(e){toast('');alert('สร้าง PDF ไม่สำเร็จ: '+(e&&e.message||e)+'\n\nลองกรองให้เหลือรายการน้อยลง หรือใช้ปุ่ม 📊 Excel แทน')}
+  finally{pdfBusy=false}
 }
-window.addEventListener('DOMContentLoaded',()=>{const a=document.getElementById('hdrLogo');if(a)a.src=LOGO;document.querySelectorAll('.bigLogo').forEach(i=>i.src=LOGO);boot()});
+// ----- แจ้งเตือนเมื่อมีการอัปเดตระบบ -----
+let UPD_NEW=null;
+async function checkUpdate(){
+  try{
+    const r=await fetch(location.pathname+'?_='+Date.now(),{cache:'no-store'});if(!r.ok)return;
+    const m=/const APP_VERSION='([^']+)'/.exec(await r.text());
+    if(m&&m[1]!==APP_VERSION){UPD_NEW=m[1];show('updBar',true);document.getElementById('updBar').style.display='flex'}
+  }catch(e){}
+}
+function applyUpdate(){   // เปิดหน้าใหม่แบบข้ามแคช (ทริปที่กำลังบันทึกและฉบับร่างยังอยู่ในเครื่อง ไม่หาย)
+  saveSession();location.href=location.pathname+'?v='+encodeURIComponent(UPD_NEW||Date.now());
+}
+function showWhatsNew(){   // หลังอัปเดต: แสดงรายการสิ่งที่เปลี่ยนครั้งเดียวต่อเวอร์ชัน (ผู้ใช้ใหม่ที่ไม่เคยเปิดมาก่อนไม่ต้องเห็น)
+  try{
+    const prev=localStorage.getItem('ft_ver');localStorage.setItem('ft_ver',APP_VERSION);
+    if(prev&&prev!==APP_VERSION)openModal('✨ อัปเดตระบบแล้ว',`<div style="text-align:left"><div class="ok-msg">ระบบอัปเดตเป็นเวอร์ชันใหม่เรียบร้อย</div><ul class="sm" style="line-height:1.9;padding-left:20px;margin:0 0 12px">${APP_NEWS.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><button class="btn pri" onclick="closeModal()">รับทราบ</button></div>`);
+  }catch(e){}
+}
+setInterval(checkUpdate,5*60*1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
+window.addEventListener('DOMContentLoaded',()=>{const a=document.getElementById('hdrLogo');if(a)a.src=LOGO;document.querySelectorAll('.bigLogo').forEach(i=>i.src=LOGO);boot();setTimeout(checkUpdate,3000)});
 </script>
 <input id="qrFile" type="file" accept="image/*" style="display:none" onchange="qrFilePicked(this)">
 <div id="qrFileHost" style="display:none"></div>
