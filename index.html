@@ -89,6 +89,7 @@ h2{margin:0 0 4px;font-size:17px}
 <input id="em" type="email" autocomplete="username" required style="margin-bottom:12px">
 <label class="sm" style="display:block;font-weight:700;margin-bottom:4px" for="pw">รหัสผ่าน</label>
 <input id="pw" type="password" autocomplete="current-password" required style="margin-bottom:16px">
+<label class="sm" style="display:flex;align-items:center;gap:8px;margin:-4px 0 14px;cursor:pointer"><input id="rem" type="checkbox" checked style="width:auto;margin:0"> จดจำการเข้าสู่ระบบบนเครื่องนี้</label>
 <button id="loginBtn" type="submit" class="btn pri">เข้าสู่ระบบ</button>
 </form>
 <button type="button" class="btn sec" style="margin-top:10px" onclick="showChangePw()">🔑 เปลี่ยนรหัสผ่าน</button>
@@ -163,6 +164,8 @@ h2{margin:0 0 4px;font-size:17px}
 <div id="rInfo" class="box"></div>
 <label class="sm" style="display:block;font-weight:700;margin-bottom:4px">วัตถุประสงค์</label>
 <select id="sPur" onchange="S.draft.purpose=this.value;saveSession()" style="margin-bottom:12px"><option>ตรวจสอบไซต์งาน</option><option>เดินทางไปหาลูกค้า</option><option>ซื้อของ</option></select>
+<label class="sm" style="display:block;font-weight:700;margin-bottom:4px">รายละเอียดการเบิก <span style="color:#e11d48">*จำเป็น</span></label>
+<textarea id="sNote" rows="3" maxlength="500" placeholder="เช่น ไปไซต์งานบางนา ตรวจงานระบบไฟ เติมน้ำมันที่ปั๊ม PTT ลำลูกกา 30 ลิตร" oninput="S.draft.note=this.value;saveSession()" style="width:100%;margin-bottom:12px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;box-sizing:border-box"></textarea>
 <div class="box">
 <div style="font-weight:700;margin-bottom:8px">ใบเสร็จ (เพิ่มได้หลายรายการ แต่ละรายการแนบได้หลายไฟล์)</div>
 <div class="g2" style="margin-bottom:8px"><select id="rcT"><option value="ทางด่วน">ทางด่วน</option><option value="น้ำมัน">น้ำมัน (อ้างอิง)</option><option value="อื่นๆ">อื่นๆ</option></select><input id="rcA" type="number" min="0" placeholder="จำนวนเงิน (บาท)"></div>
@@ -255,9 +258,18 @@ function view(v){
 }
 
 // ----- เข้าสู่ระบบ -----
+// จดจำการเข้าสู่ระบบ: ติ๊ก = เก็บ session ถาวรบนเครื่อง (เข้าอัตโนมัติครั้งหน้า) / ไม่ติ๊ก = เก็บแค่ช่วงที่เปิดหน้านี้ (ปิดแท็บแล้วต้องล็อกอินใหม่)
+// ไม่เก็บรหัสผ่านไว้ที่ไหนเลย เก็บแค่อีเมลล่าสุดไว้ช่วยกรอกให้
+const REM_KEY='ft_remember',EML_KEY='ft_email';
+const rememberOn=()=>{try{return localStorage.getItem(REM_KEY)!=='0'}catch(e){return true}};
+const authStore={
+  getItem:k=>{try{return sessionStorage.getItem(k)??localStorage.getItem(k)}catch(e){return null}},
+  setItem:(k,v)=>{try{if(rememberOn()){localStorage.setItem(k,v);sessionStorage.removeItem(k)}else{sessionStorage.setItem(k,v);localStorage.removeItem(k)}}catch(e){}},
+  removeItem:k=>{try{sessionStorage.removeItem(k);localStorage.removeItem(k)}catch(e){}}
+};
 async function boot(){
   if(!SUPABASE_URL||!SUPABASE_ANON_KEY||typeof supabase==='undefined'){view('setupView');return}
-  sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+  sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{storage:authStore}});
   sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&ME){ME=null;showLogin()}});
   const {data}=await sb.auth.getSession();
   if(data&&data.session)await enter(data.session.user);else showLogin();
@@ -266,12 +278,15 @@ function showLogin(msg){
   clearInterval(tick);S.active=S.draft=null;S.trips=[];ME=null;
   ['usrL','accL','hisL'].forEach(i=>{$(i).innerHTML=''});closeModal();   // ล้างข้อมูลที่ค้างบนจอ ไม่ให้ผู้ใช้คนถัดไปเห็น
   $('who').textContent='ระบบเบิกค่าเดินทาง';$('pw').value='';
+  try{$('rem').checked=rememberOn();if(!$('em').value)$('em').value=localStorage.getItem(EML_KEY)||''}catch(e){}
   $('loginErr').textContent=msg||'';show('loginErr',!!msg);show('loginOk',false);view('loginView');
 }
 async function doLogin(ev){
   ev.preventDefault();if(loginBusy)return;loginBusy=true;$('loginBtn').disabled=true;show('loginErr',false);show('loginOk',false);
   try{
-    const {data,error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});
+    const em=$('em').value.trim();
+    try{localStorage.setItem(REM_KEY,$('rem').checked?'1':'0');if($('rem').checked)localStorage.setItem(EML_KEY,em);else localStorage.removeItem(EML_KEY)}catch(e){}
+    const {data,error}=await sb.auth.signInWithPassword({email:em,password:$('pw').value});
     if(error){const m=/invalid login/i.test(error.message)?'อีเมลหรือรหัสผ่านไม่ถูกต้อง':/banned/i.test(error.message)?'บัญชีนี้ถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ':'เข้าสู่ระบบไม่สำเร็จ: '+error.message;$('loginErr').textContent=m;show('loginErr',true);return}
     await enter(data.user);
   }catch(e){$('loginErr').textContent='เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';show('loginErr',true)}
@@ -503,7 +518,7 @@ async function logout(){
 }
 
 // ----- ข้อมูลทริปจากฐานข้อมูล -----
-function mapTrip(r){const rc=r.receipts||[];return {id:r.id,userId:r.user_id,date:fmt(r.started_at),driverName:r.driver_name,qrCode:r.car_code||'-',purpose:r.purpose,
+function mapTrip(r){const rc=r.receipts||[];return {id:r.id,userId:r.user_id,date:fmt(r.started_at),driverName:r.driver_name,qrCode:r.car_code||'-',purpose:r.purpose,note:r.note||'',
   distanceKm:Number(r.distance_km),mileagePay:Number(r.mileage_pay),extraAmount:Number(r.extra_amount),totalAmount:Number(r.total_amount),
   extraType:[...new Set(rc.map(x=>x.type))].join(' + ')||'ไม่มี',routeImage:r.route_image,receipts:rc,flags:r.flags||[],status:r.status}}
 async function loadTrips(manual){
@@ -633,7 +648,7 @@ async function stopTrip(code){
 
 // ----- สรุปทริป / ใบเสร็จ -----
 function showSum(){
-  const d=S.draft;show('sIdle',false);show('sTrack',false);show('sSum',true);$('sPur').value=d.purpose;
+  const d=S.draft;show('sIdle',false);show('sTrack',false);show('sSum',true);$('sPur').value=d.purpose;$('sNote').value=d.note||'';
   const wp=d.cps.map(c=>c.lat+','+c.lng).join('|');
   $('gm').href=`https://www.google.com/maps/dir/?api=1&origin=${d.start.lat},${d.start.lng}&destination=${d.end.lat},${d.end.lng}${wp?'&waypoints='+encodeURIComponent(wp):''}&travelmode=driving`;
   if(map)map.remove();
@@ -693,7 +708,10 @@ async function upload(path,dataUrl){
   return path;
 }
 async function submitClaim(){
-  const d=S.draft;if(!d||!ME||submitClaim.b)return;submitClaim.b=1;$('subBtn').disabled=true;toast('กำลังสร้างรูปแผนที่และอัปโหลด...');
+  const d=S.draft;if(!d||!ME||submitClaim.b)return;
+  d.note=($('sNote').value||'').trim();
+  if(d.note.length<3){alert('กรุณากรอก "รายละเอียดการเบิก" ก่อนส่ง (เช่น ไปที่ไหน ทำอะไร เติมน้ำมันที่ไหน)');$('sNote').focus();return}
+  submitClaim.b=1;$('subBtn').disabled=true;toast('กำลังสร้างรูปแผนที่และอัปโหลด...');
   try{
     const base=`${ME.id}/${d.key}`;
     const routePath=await upload(`${base}/route.jpg`,await drawRoute(d));
@@ -703,7 +721,7 @@ async function submitClaim(){
       for(let j=0;j<r.imgs.length;j++)files.push(await upload(`${base}/rc${i}_${j}.jpg`,r.imgs[j]));
       receipts.push({type:r.type,amount:r.amount,files});
     }
-    const {data,error}=await sb.from('trips').insert({id:d.key,purpose:d.purpose,started_at:new Date(d.startMs).toISOString(),
+    const {data,error}=await sb.from('trips').insert({id:d.key,purpose:d.purpose,note:d.note,started_at:new Date(d.startMs).toISOString(),
       actual_minutes:d.actual,route_minutes:Math.round(d.min*10)/10,start_lat:d.start.lat,start_lng:d.start.lng,end_lat:d.end.lat,end_lng:d.end.lng,
       checkpoints:d.cps,flags:d.flags,distance_km:d.dist,receipts,route_image:routePath}).select().single();
     if(error&&error.code!=='23505')throw new Error('ส่งเบิกไม่สำเร็จ: '+error.message);   // 23505 = เคยส่งสำเร็จไปแล้ว (กดซ้ำ/เน็ตหลุด)
@@ -717,7 +735,7 @@ async function submitClaim(){
 function rcBtns(t){return (t.receipts||[]).map((r,i)=>`<button class="btn sec" style="margin-top:6px" onclick="openRc('${esc(t.id)}',${i})">🧾 ${esc(r.type)} ${money(Number(r.amount))} ฿ (${(r.files||[]).length} ไฟล์)</button>`).join('')}
 function card(t,acct){return `<div class="card"><div class="row"><b class="sm">${acct?esc(t.driverName)+' ':''}[${esc(t.purpose)}]</b><b style="font-size:11px">${statusLabel(t.status)}</b></div>
 <div class="sm mut" style="margin:4px 0 8px">${esc(t.date)} • รถ: ${esc(t.qrCode)}</div>${acct?flagsHtml(t):''}
-<img class="mapimg" data-p="${esc(t.routeImage)}" onclick="openMap('${esc(t.id)}')" alt="เส้นทาง">
+${t.note?`<div class="sm" style="margin:0 0 8px;background:#f8fafc;border-radius:8px;padding:6px 8px;white-space:pre-wrap">📝 ${esc(t.note)}</div>`:''}<img class="mapimg" data-p="${esc(t.routeImage)}" onclick="openMap('${esc(t.id)}')" alt="เส้นทาง">
 <div class="sm">ระยะทาง <b>${t.distanceKm} กม.</b> (${money(t.mileagePay)} ฿) + เพิ่มเติม ${money(t.extraAmount)} ฿ = <b style="color:#047857">${money(t.totalAmount)} ฿</b></div>${rcBtns(t)}
 ${acct&&can('approve')&&t.status==='PENDING'&&t.userId===ME.id?`<div class="sm mut" style="margin-top:8px">รายการของคุณเอง ต้องให้ผู้อื่นอนุมัติ</div>`:''}${acct&&can('approve')&&t.status==='PENDING'&&t.userId!==ME.id?`<div class="g2 no-print" style="margin-top:10px"><button class="btn no" onclick="setSt('${esc(t.id)}','REJECTED')">✕ ไม่อนุมัติ</button><button class="btn ok" onclick="setSt('${esc(t.id)}','APPROVED')">✓ อนุมัติ</button></div>`:''}${tripActs(t)}</div>`}
 function tripActs(t){
@@ -739,12 +757,14 @@ function editTrip(id){
   openModal('แก้ไขรายการ',`<div style="text-align:left" id="etBox" data-id="${esc(id)}">
   <div class="sm mut" style="margin-bottom:8px">ระยะทาง ${t.distanceKm} กม. แก้ไม่ได้ (ถ้าระยะทางผิด ให้ลบรายการแล้วบันทึกใหม่) แก้แล้วรายการจะกลับเป็น "รออนุมัติ"</div>
   <label class="sm"><b>ภารกิจ</b></label><select id="etP" style="margin-bottom:10px">${opt(PURPOSES,t.purpose)}</select>
+  <label class="sm"><b>รายละเอียดการเบิก</b> <span style="color:#e11d48">*จำเป็น</span></label><textarea id="etN" rows="3" maxlength="500" style="width:100%;margin-bottom:10px;padding:10px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;box-sizing:border-box">${esc(t.note||'')}</textarea>
   <div class="sm"><b>ใบเสร็จ</b>${t.receipts.length?'':' <span class="mut">(ไม่มี)</span>'}</div>
   ${t.receipts.map((r,i)=>`<div class="row" style="gap:6px;margin-top:6px" data-i="${i}"><select class="etT">${opt(RTYPES,r.type)}</select><input class="etA" type="number" min="1" step="any" value="${esc(r.amount)}" style="max-width:110px"><label class="sm" style="white-space:nowrap"><input type="checkbox" class="etD" style="width:auto"> ลบ</label></div>`).join('')}
   <button class="btn ok" style="margin-top:12px;width:100%" onclick="saveTrip()">บันทึกการแก้ไข</button></div>`);
 }
 async function saveTrip(){
   const box=$('etBox');if(!box)return;const id=box.dataset.id,t=S.trips.find(x=>x.id===id);if(!t)return;
+  const note=$('etN').value.trim();if(note.length<3){alert('กรุณากรอกรายละเอียดการเบิก');$('etN').focus();return}
   const receipts=[];
   for(const row of box.querySelectorAll('[data-i]')){
     if(row.querySelector('.etD').checked)continue;
@@ -752,7 +772,7 @@ async function saveTrip(){
     if(!(a>0&&a<=100000)){alert('จำนวนเงินใบเสร็จต้องมากกว่า 0 และไม่เกิน 100,000');return}
     const o=t.receipts[Number(row.dataset.i)];receipts.push({type:row.querySelector('.etT').value,amount:a,files:o.files||[]});
   }
-  const {data,error}=await sb.from('trips').update({purpose:$('etP').value,receipts}).eq('id',id).select();
+  const {data,error}=await sb.from('trips').update({purpose:$('etP').value,note,receipts}).eq('id',id).select();
   if(error||!data||!data.length){alert('บันทึกไม่สำเร็จ'+(error?': '+error.message:' (รายการอาจถูกอนุมัติไปแล้ว)'));await loadTrips();return}
   closeModal();await loadTrips();toast('บันทึกแล้ว กลับเป็นรออนุมัติ');setTimeout(()=>toast(''),1800);
 }
@@ -787,10 +807,11 @@ function showHelp(){
   const tip=t=>`<div class="box sm" style="text-align:left;margin-bottom:14px;line-height:1.7">${t}</div>`;
   const loggedIn=!!ME,h=[];
   if(!loggedIn||can('drive'))h.push(sec('🚗 พนักงาน: บันทึกการเดินทางและเบิก',[
-    'เข้าสู่ระบบด้วยอีเมลและรหัสผ่านที่ผู้ดูแลให้ (เปลี่ยนรหัสผ่านได้ที่หน้าเข้าสู่ระบบ ปุ่ม 🔑)',
+    'เข้าสู่ระบบด้วยอีเมลและรหัสผ่านที่ผู้ดูแลให้ ติ๊ก <b>จดจำการเข้าสู่ระบบบนเครื่องนี้</b> ไว้ ครั้งหน้าจะเข้าอัตโนมัติ (อย่าติ๊กบนเครื่องที่ใช้ร่วมกับคนอื่น) เปลี่ยนรหัสผ่านได้ที่หน้าเข้าสู่ระบบ ปุ่ม 🔑',
     'เลือกภารกิจ แล้วกด <b>📷 สแกน QR เพื่อเริ่มเดินทาง</b> ชี้กล้องไปที่ QR ของบริษัท (ถ้าสแกนไม่ได้ กด ⌨️ แล้วพิมพ์รหัสที่อยู่ใต้ QR) และอนุญาตให้เว็บใช้ตำแหน่ง (GPS)',
     'ระหว่างทาง ล็อกหน้าจอได้ตามปกติ ถ้าแวะที่ใดที่ต้องการให้นับเป็นเส้นทาง ให้กด <b>📍 เช็คอินจุดแวะ</b> ทุกครั้ง ถ้า <b>ไป-กลับที่เดิม ต้องเช็คอินที่ปลายทางก่อนเดินทางกลับ</b> ไม่เช่นนั้นระยะทางจะเป็น 0',
     'เมื่อถึงที่หมาย กด <b>🛑 สแกน QR เพื่อหยุดเดินทาง</b> ระบบจะคำนวณระยะทางตามถนนและแสดงแผนที่ให้ตรวจ',
+    'พิมพ์ <b>รายละเอียดการเบิก</b> (จำเป็นต้องกรอก) เช่น ไปที่ไหน ทำอะไร เติมน้ำมันที่ปั๊มไหนกี่ลิตร',
     'แนบใบเสร็จได้หลายใบ (ทางด่วน / น้ำมัน / อื่นๆ) ใส่จำนวนเงินและแนบรูปได้หลายไฟล์ แล้วกด <b>ส่งเบิก</b>',
     `ดูสถานะที่แท็บ <b>ประวัติของฉัน</b> (รออนุมัติ / อนุมัติแล้ว / ไม่อนุมัติ) รายการที่ยังรออนุมัติหรือไม่อนุมัติ กด <b>✏️ แก้ไข</b> (ภารกิจ/ใบเสร็จ) หรือ <b>🗑 ลบ</b> ได้ ส่วนระยะทางแก้ไม่ได้ ถ้าผิดให้ลบแล้วบันทึกใหม่`]));
   if(!loggedIn||can('drive'))h.push(tip(`💡 <b>ควรรู้</b><br>• ยอดเบิก = ระยะทาง × ${RATE} บาท/กม. + ค่าทางด่วน/อื่นๆ (ค่าน้ำมันเป็นหลักฐานอ้างอิง ตามที่บริษัทตั้งค่า)<br>• ระยะทางเป็นค่าประมาณจากแผนที่ ไม่ใช่เลขไมล์รถ<br>• ถ้าเน็ตหลุดระหว่างส่งเบิก ข้อมูลทริปยังอยู่ในเครื่อง กดส่งเบิกใหม่ได้<br>• รถประจำของคุณดูได้ที่หน้าเริ่มทริป ถ้าไม่ขึ้น ให้แจ้งผู้ดูแล`));
@@ -819,7 +840,7 @@ async function openRc(id,i){
 // ----- รายงาน -----
 function exportXlsx(){
   if(typeof XLSX==='undefined')return alert('ไม่พบไลบรารี Excel');
-  const rows=S.trips.map((t,i)=>({'ลำดับ':i+1,'วันที่':t.date,'พนักงาน':t.driverName,'รถ':t.qrCode,'วัตถุประสงค์':t.purpose,'ระยะทาง (กม.)':t.distanceKm,[`ค่าเดินทาง (${RATE}บ./กม.)`]:t.mileagePay,'ค่าใช้จ่ายเพิ่ม':t.extraAmount,'ยอดรวม (บาท)':t.totalAmount,'ป้ายเตือน':(t.flags||[]).map(f=>FLAGS[f]||f).join(', '),'สถานะ':statusLabel(t.status)}));
+  const rows=S.trips.map((t,i)=>({'ลำดับ':i+1,'วันที่':t.date,'พนักงาน':t.driverName,'รถ':t.qrCode,'วัตถุประสงค์':t.purpose,'รายละเอียด':t.note,'ระยะทาง (กม.)':t.distanceKm,[`ค่าเดินทาง (${RATE}บ./กม.)`]:t.mileagePay,'ค่าใช้จ่ายเพิ่ม':t.extraAmount,'ยอดรวม (บาท)':t.totalAmount,'ป้ายเตือน':(t.flags||[]).map(f=>FLAGS[f]||f).join(', '),'สถานะ':statusLabel(t.status)}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'รายงาน');XLSX.writeFile(wb,`FleetTrack_${new Date().toISOString().slice(0,10)}.xlsx`);
 }
 async function exportPdf(){
@@ -832,7 +853,7 @@ async function exportPdf(){
   d.style.cssText='padding:16px;font-family:Sarabun,sans-serif;background:#fff';
   d.innerHTML=`<img src="${LOGO}" style="height:44px;float:right"><div style="font-size:12px;color:#334155;line-height:1.5;margin-bottom:6px"><b>${COMPANY.name}</b><br>${COMPANY.addr}<br>เลขประจำตัวผู้เสียภาษี ${COMPANY.tax}</div><h2 style="margin:0 0 4px">รายงานการเดินทางและเบิกค่าใช้จ่าย (FleetTrack TH)</h2><p style="font-size:12px;color:#475569">อัตรา ${RATE} บาท/กม. | ยอดรวม ${money(sum)} บาท | แผนที่: © OpenStreetMap contributors</p>
   <table style="width:100%;border-collapse:collapse;font-size:11px"><tr style="background:#0f172a;color:#fff"><th ${td}>วันที่</th><th ${td}>พนักงาน / ภารกิจ</th><th ${td}>เส้นทาง</th><th ${td}>ระยะทาง</th><th ${td}>เพิ่มเติม</th><th ${td}>รวม</th><th ${td}>สถานะ</th></tr>
-  ${S.trips.map((t,i)=>`<tr><td ${td}>${esc(t.date)}</td><td ${td}><b>${esc(t.driverName)}</b><br>[${esc(t.purpose)}]${(t.flags||[]).length?'<br>⚠ '+t.flags.map(f=>esc(FLAGS[f]||f)).join(', '):''}</td><td ${td}>${imgs[i]?`<img src="${imgs[i]}" style="width:130px;height:65px;object-fit:cover">`:''}</td><td ${td} align="right">${t.distanceKm} กม. (${money(t.mileagePay)})</td><td ${td} align="right">${esc(t.extraType)} ${money(t.extraAmount)}</td><td ${td} align="right"><b>${money(t.totalAmount)}</b></td><td ${td}>${statusLabel(t.status)}</td></tr>`).join('')}</table>`;
+  ${S.trips.map((t,i)=>`<tr><td ${td}>${esc(t.date)}</td><td ${td}><b>${esc(t.driverName)}</b><br>[${esc(t.purpose)}]${t.note?'<br>'+esc(t.note):''}${(t.flags||[]).length?'<br>⚠ '+t.flags.map(f=>esc(FLAGS[f]||f)).join(', '):''}</td><td ${td}>${imgs[i]?`<img src="${imgs[i]}" style="width:130px;height:65px;object-fit:cover">`:''}</td><td ${td} align="right">${t.distanceKm} กม. (${money(t.mileagePay)})</td><td ${td} align="right">${esc(t.extraType)} ${money(t.extraAmount)}</td><td ${td} align="right"><b>${money(t.totalAmount)}</b></td><td ${td}>${statusLabel(t.status)}</td></tr>`).join('')}</table>`;
   html2pdf().set({margin:8,filename:`FleetTrack_${new Date().toISOString().slice(0,10)}.pdf`,image:{type:'jpeg',quality:.95},html2canvas:{scale:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'landscape'}}).from(d).save();
 }
 window.addEventListener('DOMContentLoaded',()=>{const a=document.getElementById('hdrLogo');if(a)a.src=LOGO;document.querySelectorAll('.bigLogo').forEach(i=>i.src=LOGO);boot()});
