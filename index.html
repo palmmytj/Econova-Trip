@@ -594,14 +594,22 @@ function onCode(m,c){m==='START'?startTrip(c):stopTrip(c)}
 
 // ----- ตำแหน่ง -----
 function hav(a,b){const x=Math.sin(rad(b.lat-a.lat)/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(rad(b.lng-a.lng)/2)**2;return 12742.0176*Math.asin(Math.sqrt(x))}
-function getFix(maxAcc=50,ms=20000){return new Promise((ok,bad)=>{
+function getFix(maxAcc=50,ms=20000,ms2=15000){return new Promise((ok,bad)=>{
   if(!navigator.geolocation)return bad(new Error('เครื่องนี้ไม่รองรับตำแหน่ง'));
-  let best=null,id,timer;
-  const done=()=>{navigator.geolocation.clearWatch(id);clearTimeout(timer);best?ok(best):bad(new Error('อ่านตำแหน่งไม่ได้'))};
-  id=navigator.geolocation.watchPosition(p=>{const f={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy};if(!best||f.acc<best.acc)best=f;if(f.acc<=maxAcc)done()},
-    e=>{clearTimeout(timer);navigator.geolocation.clearWatch(id);bad(new Error(e.code===1?'ไม่ได้อนุญาตตำแหน่ง กรุณาเปิดสิทธิ์ Location':'อ่านตำแหน่งไม่ได้'))},
+  const DENY='ไม่ได้อนุญาตตำแหน่ง กรุณาเปิดสิทธิ์ Location ให้เบราว์เซอร์/แอปนี้ (iPhone: ตั้งค่า > ความเป็นส่วนตัวและความปลอดภัย > บริการหาตำแหน่ง)';
+  const FAIL='อ่านตำแหน่งไม่ได้ ลองทำตามนี้: 1) เปิด "บริการหาตำแหน่ง" และ "ตำแหน่งที่แม่นยำ" (iPhone) หรือ "ตำแหน่ง" (Android) 2) ออกมาที่โล่งแจ้ง ไม่อยู่ในอาคาร 3) ปิดโหมดประหยัดพลังงาน 4) เปิด Wi-Fi หรืออินเทอร์เน็ตมือถือ แล้วลองใหม่';
+  let best=null,id,t1,t2,end=false,denied=false;
+  const fin=(f,e)=>{if(end)return;end=true;clearTimeout(t1);clearTimeout(t2);try{navigator.geolocation.clearWatch(id)}catch(x){}f?ok(f):bad(e)};
+  const fix=p=>({lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy});
+  const phase2=()=>{   // GPS ไม่ได้ (เช่นอยู่ในอาคาร): ลองตำแหน่งจาก Wi-Fi/เสาสัญญาณ ซึ่งแม่นยำน้อยกว่าแต่ได้เร็ว (ระบบจะติดป้ายเตือนให้ฝ่ายบัญชีเห็น)
+    if(end)return;try{navigator.geolocation.clearWatch(id)}catch(x){}
+    if(best)return fin(best);
+    navigator.geolocation.getCurrentPosition(p=>fin(fix(p)),e=>fin(null,new Error(e&&e.code===1?DENY:FAIL)),{enableHighAccuracy:false,maximumAge:300000,timeout:ms2});
+  };
+  id=navigator.geolocation.watchPosition(p=>{const f=fix(p);if(!best||f.acc<best.acc)best=f;if(f.acc<=maxAcc)fin(best)},
+    e=>{if(e&&e.code===1){denied=true;fin(null,new Error(DENY))}},   // error อื่นๆ (หาสัญญาณไม่เจอชั่วคราว) ไม่ถือว่าล้มเหลว รอต่อจนหมดเวลา
     {enableHighAccuracy:true,maximumAge:0,timeout:ms});
-  timer=setTimeout(done,ms);
+  t1=setTimeout(phase2,ms);
 })}
 
 // ----- เริ่ม / เช็คอิน / จบทริป -----
